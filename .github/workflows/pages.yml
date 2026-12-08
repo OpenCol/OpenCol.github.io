@@ -1,9 +1,9 @@
 # Builds the site and deploys it to GitHub Pages.
 #
-# It runs on every push to main, every morning (so a new OpenCol release shows
-# up on its own), and by hand. While OpenCol/OpenCol is private and there is no
-# OPENCOL_TOKEN secret, the build uses the committed snapshot/ instead (see
-# README.md); once the repository is public, it reads the releases live.
+# It runs on every push to main, when OpenCol's release workflow publishes a
+# release (repository_dispatch: opencol-release), every morning (in case that
+# dispatch is missing), and by hand. The releases from before OpenCol/OpenCol
+# was public come from the frozen snapshot/ (see README.md).
 name: Pages
 
 on:

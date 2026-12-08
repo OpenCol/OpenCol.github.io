@@ -33,14 +33,16 @@ it from [OpenCol/OpenCol](https://github.com/OpenCol/OpenCol) on GitHub:
 - on `/rules/`, every rule option and the `OPENCOL.INI` defaults, from the
   latest release's CHANGELOG, "The rules" section.
 
-The latest release's zips and the changelog's pictures are copied into the site
-(`/download/`, `/media/`), so they work while OpenCol/OpenCol is private.
+The latest release's packages (`.zip`, and `.tar.gz` for Linux) and the
+changelog's pictures are copied into the site (`/download/`, `/media/`). A
+package gets a download button when `site.json` > `downloads` has an entry whose
+`match` is in its name.
 
 ## Run it
 
 ```sh
 npm install
-OPENCOL_TOKEN=$(gh auth token) npm run dev   # build and serve on http://localhost:8000
+npm run dev                                  # build and serve on http://localhost:8000
 npm run dev -- --offline                     # again, from .cache/, no network
 ```
 
@@ -60,16 +62,13 @@ there, not in `assets/site.css`. The copy here is a web-ui release; after a new 
 `.github/workflows/pages.yml` builds and deploys on every push to `main`, every
 morning, and by hand (*Actions > Pages > Run workflow*).
 
-**While OpenCol/OpenCol is private**, the workflow cannot read its releases, and
-the build falls back to `snapshot/`: a committed copy of the release list, the
-CHANGELOG, its pictures and the latest zips. After an OpenCol release, refresh it
-and push:
+An OpenCol release reaches the site by itself: OpenCol's release workflow sends
+`repository_dispatch: opencol-release` when it has published the release (with
+the `SITE_DISPATCH_TOKEN` secret in OpenCol/OpenCol), and the morning build
+catches it otherwise. Nothing in this repository changes for a release.
 
-```sh
-npm run snapshot      # needs gh, logged in with access to OpenCol/OpenCol
-git add snapshot && git commit -m "Snapshot: OpenCol X.Y" && git push
-```
-
-(Or add an `OPENCOL_TOKEN` secret, a fine-grained token with read-only
-*Contents* access to OpenCol/OpenCol, and the workflow reads the releases live.)
-Once the repository is public, neither is needed and `snapshot/` can go.
+**`snapshot/` is frozen.** It holds what the build read while OpenCol/OpenCol was
+private: the releases 0.1 to 0.14, whose notes, packages and pictures live on only
+in the private `opencol-archive`, and the maps catalogue. The build lists those
+releases beside the live ones and reads from it any file GitHub no longer has.
+Do not regenerate or delete it: that would take the old release pages off the site.

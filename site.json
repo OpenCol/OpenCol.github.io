@@ -35,6 +35,12 @@
       "label": "Windows 32-bit",
       "detail": "Windows 10, 32-bit",
       "os": "windows32"
+    },
+    {
+      "match": "linux-x64",
+      "label": "Linux",
+      "detail": "Linux x86-64, glibc 2.29+ (Ubuntu 20.04, Debian 11 and later)",
+      "os": "linux"
     }
   ],
   "maps": {

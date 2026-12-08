@@ -1,7 +1,7 @@
 // build.mjs - Builds the site into _site/.
 //
 //   node scripts/build.mjs            fetch the releases and the CHANGELOG, build
-//                                     (OPENCOL_TOKEN=$(gh auth token) while the repo is private)
+//                                     (OPENCOL_TOKEN or GITHUB_TOKEN: a higher API rate limit)
 //   node scripts/build.mjs --offline  build from .cache/, no network
 //   node scripts/build.mjs --serve    build, then serve _site/ on :8000
 //
@@ -28,14 +28,16 @@ const site = JSON.parse(await readFile(join(ROOT, "site.json"), "utf8"));
 
 // ---------------------------------------------------------------- data
 //
-// OpenCol/OpenCol may be private, so everything is read through the API with a
-// token (OPENCOL_TOKEN, else GITHUB_TOKEN), and what a visitor downloads or
-// sees - the latest zips, the changelog's pictures - is copied into the site
-// rather than linked. Every response is cached in .cache/ for --offline.
+// Everything is read through the API (with OPENCOL_TOKEN, else GITHUB_TOKEN,
+// when there is one), and what a visitor downloads or sees - the latest
+// packages, the changelog's pictures - is copied into the site rather than
+// linked. Every response is cached in .cache/ for --offline.
 //
-// When GitHub cannot be read - the repository private and no token, as on the
-// Pages workflow until OpenCol/OpenCol is public - the build falls back to
-// snapshot/, a committed copy of .cache/ (npm run snapshot), and says so.
+// snapshot/ is a frozen copy of what the build read while OpenCol/OpenCol was
+// private: the releases 0.1 to 0.14 (which live on only in the private
+// opencol-archive), their pictures and the maps. It is never rewritten. A file
+// GitHub cannot give falls back to it, and the releases it holds that GitHub
+// does not have are listed beside the live ones (archivedReleases below).
 
 const TOKEN = process.env.OPENCOL_TOKEN || process.env.GITHUB_TOKEN;
 const SNAPSHOT = join(ROOT, "snapshot");
@@ -45,16 +47,15 @@ async function api(path, accept, cacheAs) {
   const file = join(CACHE, cacheAs);
   // A file at a tag never changes, so once fetched it is kept; a branch moves.
   const fixed = cacheAs.startsWith("files/") && !cacheAs.startsWith(`files/${site.changelogRef}/`);
-  if (args.has("--offline") || (fixed && existsSync(file))) {
-    return readFile(file);
-  }
+  if (fixed && existsSync(file)) return readFile(file);
+  if (args.has("--offline")) return readFile(existsSync(file) ? file : join(SNAPSHOT, cacheAs));
   const headers = { "User-Agent": "opencol.github.io", Accept: accept };
   if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
   const res = await fetch(`https://api.github.com/${path}`, { headers });
   if (!res.ok) {
     const fallback = join(SNAPSHOT, cacheAs);
     if (existsSync(fallback)) {
-      if (!usedSnapshot) console.warn(`GET ${path}: ${res.status}; building from snapshot/`);
+      if (!usedSnapshot) console.warn(`GET ${path}: ${res.status}; reading snapshot/ for what GitHub lacks`);
       usedSnapshot = true;
       return readFile(fallback);
     }
@@ -69,24 +70,34 @@ async function api(path, accept, cacheAs) {
 const repoFile = (ref, path) => api(`repos/${site.repo}/contents/${path}?ref=${ref}`,
   "application/vnd.github.raw", `files/${ref}/${path}`);
 
-// Only the program's releases: a v-tag with zips. Test data and drafts stay out.
-const releases = JSON.parse(await api(`repos/${site.repo}/releases?per_page=100`,
-  "application/vnd.github+json", "releases.json"))
-  .filter((r) => !r.draft && /^v\d/.test(r.tag_name) && r.assets.some((a) => a.name.endsWith(".zip")))
-  .map((r) => ({
-    tag: r.tag_name,
-    version: r.tag_name.slice(1),
-    name: r.name || r.tag_name,
-    date: r.published_at.slice(0, 10),
-    url: r.html_url,
-    body: r.body || "",
-    assets: r.assets.filter((a) => a.name.endsWith(".zip"))
-      .map((a) => ({ id: a.id, name: a.name, url: a.browser_download_url, size: a.size })),
-  }))
-  .sort((a, b) => compareVersions(b.version, a.version));
+// Only the program's releases: a v-tag with packages. Test data and drafts stay out.
+const isPackage = (name) => name.endsWith(".zip") || name.endsWith(".tar.gz");
+const toRelease = (r) => ({
+  tag: r.tag_name,
+  version: r.tag_name.slice(1),
+  name: r.name || r.tag_name,
+  date: r.published_at.slice(0, 10),
+  url: r.html_url,
+  body: r.body || "",
+  assets: r.assets.filter((a) => isPackage(a.name))
+    .map((a) => ({ id: a.id, name: a.name, url: a.browser_download_url, size: a.size })),
+});
+const releaseFilter = (r) => !r.draft && /^v\d/.test(r.tag_name) && r.assets.some((a) => isPackage(a.name));
+const live = JSON.parse(await api(`repos/${site.repo}/releases?per_page=100`,
+  "application/vnd.github+json", "releases.json")).filter(releaseFilter).map(toRelease);
 
-if (!releases.length) throw new Error(`no releases found in ${site.repo}`);
-const latest = releases[0];
+// The releases from before OpenCol/OpenCol was public, from snapshot/: their
+// notes and dates only. Their packages and GitHub pages are in the private
+// archive, so they get neither a download nor an "On GitHub" link.
+const archivedReleases = existsSync(join(SNAPSHOT, "releases.json"))
+  ? JSON.parse(await readFile(join(SNAPSHOT, "releases.json"), "utf8")).filter(releaseFilter).map(toRelease)
+    .filter((r) => !live.some((l) => l.tag === r.tag))
+    .map((r) => ({ ...r, url: null, assets: [], archived: true }))
+  : [];
+const releases = [...live, ...archivedReleases].sort((a, b) => compareVersions(b.version, a.version));
+
+if (!live.length) throw new Error(`no releases found in ${site.repo}`);
+const latest = releases.find((r) => !r.archived);
 const changelog = String(await repoFile(latest.tag, "CHANGELOG.md"));
 // The "What OpenCol changes" page follows site.changelogRef (main): a fix to
 // the CHANGELOG or its pictures shows without waiting for a release. Its
@@ -94,7 +105,7 @@ const changelog = String(await repoFile(latest.tag, "CHANGELOG.md"));
 const pageRef = site.changelogRef || latest.tag;
 const changelogPage = pageRef === latest.tag ? changelog : String(await repoFile(pageRef, "CHANGELOG.md"));
 
-// The latest release's zips are served from the site itself: /download/<name>.
+// The latest release's packages are served from the site itself: /download/<name>.
 const mirrored = [];
 for (const a of latest.assets) {
   const data = await api(`repos/${site.repo}/releases/assets/${a.id}`, "application/octet-stream",
@@ -205,6 +216,7 @@ function render({ path, html }) {
   }, "src/layout.html");
 }
 
+const ext = (name) => (name.match(/\.tar\.gz$|\.zip$/) || [""])[0];
 const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
 const longDate = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB",
   { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
@@ -215,7 +227,7 @@ function downloadButtons(release) {
     if (!a) return "";
     return `<a class="col-btn" data-os="${d.os}" href="${esc(a.url)}">` +
       `<span><span class="site-btn-pre">Download for </span>${esc(d.label)}</span>` +
-      `<span class="site-btn-meta">.zip · ${mb(a.size)}</span></a>`;
+      `<span class="site-btn-meta">${ext(a.name)} · ${mb(a.size)}</span></a>`;
   }).join("\n      ");
 }
 
@@ -240,6 +252,13 @@ const shared = {
   releaseCount: String(releases.length),
   downloadButtons: downloadButtons(latest),
   downloadTable: downloadTable(latest),
+  // Linux: a package from the release that has one, else built from source
+  runsOn: latest.assets.some((a) => a.name.includes("linux"))
+    ? "Windows 10 &amp; 11, macOS 11+, Linux (x86-64)"
+    : "Windows 10 &amp; 11, macOS 11+, Linux from source",
+  linuxNote: latest.assets.some((a) => a.name.includes("linux"))
+    ? `On Linux, unpack the <code>.tar.gz</code> into your game's folder (the one with <code>VICEROY.EXE</code>) and start <code>./opencol</code> there.`
+    : `On Linux, <a href="${site.links.github}/blob/main/docs/DEVELOPING.md">build it from source</a>.`,
   year: String(new Date().getUTCFullYear()),
   siteRepoUrl: `https://github.com/${site.siteRepo}`,
   ...Object.fromEntries(Object.entries(site.links).map(([k, v]) => [`${k}Url`, v])),
@@ -392,9 +411,10 @@ releases.forEach((r, i) => {
       header: `<p class="col-eyebrow">Release · ${longDate(r.date)}</p>
     <h1>OpenCol ${r.version}${i === 0 ? ' <span class="col-badge col-badge--line site-h1-badge">latest</span>' : ""}</h1>
     <div class="col-btnrow site-release-links">
-      <a class="col-btn col-btn--outline col-btn--sm" href="${esc(r.url)}">On GitHub</a>
-      ${r.assets.filter((a) => a.name.endsWith(".zip")).map((a) =>
-        `<a class="col-btn col-btn--ghost col-btn--sm" href="${esc(a.url)}">${esc(a.name.replace(`opencol-${r.version}-`, "").replace(".zip", ""))} <span class="col-meta">${mb(a.size)}</span></a>`).join("\n      ")}
+      ${r.url ? `<a class="col-btn col-btn--outline col-btn--sm" href="${esc(r.url)}">On GitHub</a>` : ""}
+      ${r.assets.map((a) =>
+        `<a class="col-btn col-btn--ghost col-btn--sm" href="${esc(a.url)}">${esc(a.name.replace(`opencol-${r.version}-`, "").replace(ext(a.name), ""))} <span class="col-meta">${mb(a.size)}</span></a>`).join("\n      ")}
+      ${r.archived ? `<span class="col-meta">An older release: its downloads are no longer offered. The latest is on the <a href="{{root}}#download">front page</a>.</span>` : ""}
     </div>`,
       html,
       headings,
