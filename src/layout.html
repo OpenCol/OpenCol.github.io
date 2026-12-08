@@ -67,10 +67,10 @@
 
 <script>
   // The download that fits this computer comes first. Without JavaScript the
-  // order is the page's own: Windows 64-bit, macOS, Windows 32-bit.
+  // order is the page's own: Windows 64-bit, macOS, Windows 32-bit, Linux.
   (function () {
     var p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
-    var os = /mac/i.test(p) ? "mac" : /win/i.test(p) ? "windows" : null;
+    var os = /mac/i.test(p) ? "mac" : /win/i.test(p) ? "windows" : /linux/i.test(p) ? "linux" : null;
     if (!os) return;
     document.querySelectorAll(".site-downloads-btns").forEach(function (row) {
       var mine = row.querySelector('[data-os="' + os + '"]');
